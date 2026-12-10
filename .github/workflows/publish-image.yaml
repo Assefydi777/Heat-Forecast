@@ -1,0 +1,23 @@
+name: Publish Heat Forecast image
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Log in to GHCR
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Build and publish
+        run: |
+          image="ghcr.io/assefydi777/heat-forecast:sha-$GITHUB_SHA"
+          docker build --platform linux/amd64 -t "$image" .
+          docker push "$image" | tee push.log
+          awk '/digest: sha256:/ {print "Image digest: `" $3 "`"}' push.log >> "$GITHUB_STEP_SUMMARY"

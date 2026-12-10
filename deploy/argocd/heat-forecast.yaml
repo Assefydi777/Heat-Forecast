@@ -1,0 +1,39 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: heat-forecast
+  namespace: argocd
+spec:
+  sourceRepos:
+    - git@github.com:Assefydi777/Heat-Forecast.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: heat-forecast
+  namespaceResourceWhitelist:
+    - group: ""
+      kind: PersistentVolumeClaim
+    - group: ""
+      kind: Secret
+    - group: ""
+      kind: Service
+    - group: apps
+      kind: Deployment
+    - group: networking.k8s.io
+      kind: Ingress
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: heat-forecast-homelab
+  namespace: argocd
+spec:
+  project: heat-forecast
+  source:
+    repoURL: git@github.com:Assefydi777/Heat-Forecast.git
+    targetRevision: main
+    path: deploy/overlays/homelab
+    plugin:
+      name: sops-kustomize
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: heat-forecast

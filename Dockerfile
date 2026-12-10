@@ -21,6 +21,9 @@ RUN useradd --create-home --uid 1000 appuser \
 COPY --chown=appuser:appuser app /app/app
 COPY --chown=appuser:appuser templates /app/templates
 
+COPY --chown=appuser:appuser data /app/data
+COPY --chown=appuser:appuser cache/heat_zip_geocode_cache.csv /app/seed/heat_zip_geocode_cache.csv
+
 USER appuser
 
 EXPOSE 8000

@@ -1,0 +1,151 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: heat-forecast-state
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 2Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: heat-forecast
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  progressDeadlineSeconds: 2100
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: heat-forecast
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: heat-forecast
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 120
+      imagePullSecrets:
+        - name: heat-forecast-registry
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: initialize-state
+          image: heat-forecast-image
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              mkdir -p /state/cache /state/output
+              if [ ! -e /state/cache/heat_zip_geocode_cache.csv ]; then
+                cp /app/seed/heat_zip_geocode_cache.csv /state/cache/.geocode-seed
+                mv /state/cache/.geocode-seed /state/cache/heat_zip_geocode_cache.csv
+              fi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: state
+              mountPath: /state
+      containers:
+        - name: app
+          image: heat-forecast-image
+          ports:
+            - name: http
+              containerPort: 8000
+          env:
+            - name: TZ
+              value: America/Los_Angeles
+            - name: WEB_CONCURRENCY
+              value: "1"
+            - name: OPENBLAS_NUM_THREADS
+              value: "1"
+            - name: OMP_NUM_THREADS
+              value: "1"
+            - name: REFRESH_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: heat-forecast-refresh
+                  key: REFRESH_TOKEN
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              memory: 2Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+            failureThreshold: 180
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 15
+          volumeMounts:
+            - name: state
+              mountPath: /app/cache
+              subPath: cache
+            - name: state
+              mountPath: /app/output
+              subPath: output
+            - name: scratch
+              mountPath: /tmp
+      volumes:
+        - name: state
+          persistentVolumeClaim:
+            claimName: heat-forecast-state
+        - name: scratch
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: heat-forecast
+spec:
+  selector:
+    app.kubernetes.io/name: heat-forecast
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: heat-forecast
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: heat-forecast.example.invalid
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: heat-forecast
+                port:
+                  name: http
