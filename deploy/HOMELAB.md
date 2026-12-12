@@ -6,13 +6,7 @@ Heat Forecast is a second explicitly published app alongside the portfolio. Argo
 
 1. Confirm the GHCR package is private because the image contains the coroner source files. The release workflow runs for app and image changes on `main` and can also be started from **Actions → Publish and promote Heat Forecast → Run workflow** on `main`.
 2. The workflow builds the image, signs the digest with GitHub OIDC and Cosign, verifies the exact workflow identity, and writes the verified digest to the homelab overlay on `main`. GitHub must allow the workflow token to push the promotion commit. If branch protection blocks that push, use an approved promotion PR workflow before enabling automatic releases. The verification gate applies to this workflow. Cluster-side signature enforcement requires a separate admission policy.
-3. Create the `heat-forecast` namespace on the `homelab-k3s` context. Use the age recipient trusted by the existing Argo CD SOPS plugin to encrypt the two Kubernetes Secrets below. Use `sops --encrypt --age "$HEAT_FORECAST_AGE_RECIPIENT" --encrypted-regex '^(data|stringData)$'` with YAML input and output. Store the resulting `*.sops.yaml` files under `overlays/homelab/secrets/`. Each Secret must explicitly set `metadata.namespace: heat-forecast` because the plugin appends decrypted files after Kustomize renders. Commit only the encrypted files.
-
-   | Name | Type | Required key |
-   | --- | --- | --- |
-   | `heat-forecast-registry` | `kubernetes.io/dockerconfigjson` | `data[".dockerconfigjson"]` with pull-only GHCR credentials |
-   | `heat-forecast-refresh` | `Opaque` | `stringData.REFRESH_TOKEN` generated with `openssl rand -hex 32` |
-
+3. In the `heat-forecast` namespace, provision a Kubernetes Secret named `heat-forecast-refresh` with the key `REFRESH_TOKEN`. Generate a fresh random value, and keep it out of Git. The Application uses native Kustomize. If the GHCR package requires authentication, also provision `heat-forecast-registry` as a `kubernetes.io/dockerconfigjson` Secret with pull-only credentials.
 4. Confirm Argo CD can read the GitHub repo via SSH. Apply `deploy/argocd/heat-forecast.yaml` after the first successful image promotion. Argo CD automatically syncs `heat-forecast-homelab` from `main`. Wait for Synced and Healthy. The first pod generates output from the repository datasets. Verify the cluster has outbound DNS and HTTPS access for Open-Meteo and the map pipeline.
 
 ## Verify the origin and cut over DNS
