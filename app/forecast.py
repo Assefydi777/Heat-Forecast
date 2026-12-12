@@ -93,9 +93,13 @@ def get_present_day() -> date:
 
 
 def _json_safe(obj: Any) -> Any:
+    if isinstance(obj, dict):
+        return {key: _json_safe(value) for key, value in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_json_safe(value) for value in obj]
     if isinstance(obj, (np.integer,)):
         return int(obj)
-    if isinstance(obj, (np.floating,)):
+    if isinstance(obj, (float, np.floating)):
         if np.isnan(obj) or np.isinf(obj):
             return None
         return float(obj)
@@ -109,7 +113,7 @@ def _json_safe(obj: Any) -> Any:
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = path.with_suffix(path.suffix + ".tmp")
-    tmp_path.write_text(json.dumps(payload, indent=2, default=_json_safe), encoding="utf-8")
+    tmp_path.write_text(json.dumps(_json_safe(payload), indent=2, allow_nan=False), encoding="utf-8")
     tmp_path.replace(path)
 
 
@@ -122,7 +126,7 @@ def read_forecast_json(output_dir: str | Path = "output") -> dict[str, Any]:
             "generated_at": utc_now_iso(),
         }
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        return json.loads(path.read_text(encoding="utf-8"), parse_constant=lambda _: None)
     except Exception as exc:
         return {
             "status": "error",
@@ -143,7 +147,7 @@ def _load_previous_metadata(paths: PipelinePaths) -> dict[str, Any]:
 def _append_model_selection_log(paths: PipelinePaths, row: dict[str, Any]) -> None:
     paths.output_dir.mkdir(parents=True, exist_ok=True)
     with paths.model_selection_log.open("a", encoding="utf-8") as handle:
-        handle.write(json.dumps(row, default=_json_safe) + "\n")
+        handle.write(json.dumps(_json_safe(row), allow_nan=False) + "\n")
 
 
 def _temperature_cache_path(cache_dir: Path) -> Path:
@@ -725,7 +729,8 @@ def run_forecast_pipeline(
             )
         else:
             fit = _fit_model(previous_model, train)  # type: ignore[arg-type]
-            fit.mae_cv = float(previous.get("model_mae_cv", np.nan))
+            previous_mae = previous.get("model_mae_cv")
+            fit.mae_cv = float(previous_mae) if previous_mae is not None else np.nan
             if not np.isfinite(fit.mae_cv):
                 fit.mae_cv = _cv_mae(fit.model_name, train)
 
@@ -734,6 +739,7 @@ def run_forecast_pipeline(
         if comparison_rows:
             payload["model_comparison"] = comparison_rows
 
+        payload = _json_safe(payload)
         _write_json(paths.forecast_json, payload)
         _write_json(
             paths.metadata_json,
