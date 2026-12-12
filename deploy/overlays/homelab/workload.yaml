@@ -139,7 +139,17 @@ metadata:
 spec:
   ingressClassName: traefik
   rules:
-    - host: heat-forecast.example.invalid
+    - host: findheatmap.online
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: heat-forecast
+                port:
+                  name: http
+    - host: www.findheatmap.online
       http:
         paths:
           - path: /

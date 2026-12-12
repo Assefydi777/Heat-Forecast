@@ -37,3 +37,6 @@ spec:
   destination:
     server: https://kubernetes.default.svc
     namespace: heat-forecast
+  syncPolicy:
+    automated:
+      enabled: true

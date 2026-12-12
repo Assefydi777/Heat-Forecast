@@ -1,23 +1,90 @@
-name: Publish Heat Forecast image
+name: Publish and promote Heat Forecast
+
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - requirements.txt
+      - app/**
+      - templates/**
+      - data/**
+      - cache/heat_zip_geocode_cache.csv
+      - .github/workflows/publish-image.yaml
+
+concurrency:
+  group: heat-forecast-homelab-release
+  cancel-in-progress: false
 
 permissions:
-  contents: read
+  contents: write
   packages: write
+  id-token: write
 
 jobs:
   publish:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    env:
+      IMAGE: ghcr.io/assefydi777/heat-forecast
     steps:
       - uses: actions/checkout@v4
-      - name: Log in to GHCR
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        id: build
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          tags: ghcr.io/assefydi777/heat-forecast:sha-${{ github.sha }}
+      - uses: sigstore/cosign-installer@v4
+      - name: Sign and verify the image digest
         env:
-          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-      - name: Build and publish
+          DIGEST: ${{ steps.build.outputs.digest }}
         run: |
-          image="ghcr.io/assefydi777/heat-forecast:sha-$GITHUB_SHA"
-          docker build --platform linux/amd64 -t "$image" .
-          docker push "$image" | tee push.log
-          awk '/digest: sha256:/ {print "Image digest: `" $3 "`"}' push.log >> "$GITHUB_STEP_SUMMARY"
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          cosign sign --yes "$IMAGE@$DIGEST"
+          cosign verify "$IMAGE@$DIGEST" \
+            --certificate-identity "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/.github/workflows/publish-image.yaml@refs/heads/main" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com
+      - name: Promote the verified digest to Argo CD
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          git fetch origin main
+          if [[ "$(git rev-parse FETCH_HEAD)" != "$GITHUB_SHA" ]]; then
+            echo 'main advanced during the build. Run this workflow again from the current main to promote it.' >&2
+            exit 1
+          fi
+          python3 - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+
+          path = Path("deploy/overlays/homelab/kustomization.yaml")
+          original = path.read_text()
+          updated, count = re.subn(
+              r"(?m)^    digest: sha256:[0-9a-f]{64}$",
+              f"    digest: {os.environ['DIGEST']}",
+              original,
+          )
+          if count != 1:
+              raise SystemExit("Expected one pinned image digest in the homelab overlay")
+          path.write_text(updated)
+          PY
+          kubectl kustomize deploy/overlays/homelab >/dev/null
+          git add deploy/overlays/homelab/kustomization.yaml
+          if ! git diff --cached --quiet; then
+            git -c user.name='github-actions[bot]' \
+                -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+                commit -m "Deploy verified Heat Forecast image $DIGEST"
+            git push origin HEAD:refs/heads/main
+          fi
+          printf 'Promoted image: `%s@%s`\n' "$IMAGE" "$DIGEST" >> "$GITHUB_STEP_SUMMARY"
