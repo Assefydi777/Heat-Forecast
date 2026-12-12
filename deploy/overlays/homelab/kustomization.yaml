@@ -6,4 +6,4 @@ resources:
 images:
   - name: heat-forecast-image
     newName: ghcr.io/assefydi777/heat-forecast
-    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+    digest: sha256:584ab614f78a1df5655ee82112b7c9d2b03fd1b76c72599013ac48c6c54f1d72
