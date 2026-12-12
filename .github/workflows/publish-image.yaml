@@ -44,7 +44,7 @@ jobs:
           platforms: linux/amd64
           push: true
           tags: ghcr.io/assefydi777/heat-forecast:sha-${{ github.sha }}
-      - uses: sigstore/cosign-installer@v4
+      - uses: sigstore/cosign-installer@v4.1.4
       - name: Sign and verify the image digest
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
